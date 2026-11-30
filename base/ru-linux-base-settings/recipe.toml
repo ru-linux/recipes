@@ -1,0 +1,49 @@
+# ru-linux-base-settings — мета-пакет системных настроек ru-linux.
+# Источник — ru-linux/settings (overlay /boot, /etc, /usr): глобальный mimalloc
+# (/etc/ld.so.preload), ZRAM/zstd (dinit служба zram-setup), CAKE/BBR sysctl,
+# Limine (Native + Fallback), dinit boot.d, Wayland env, apk repositories.
+# Пакет не компилируется: только копирование overlay в $DESTDIR с сохранением
+# прав (0755 исполняемые, 0644 конфиги) и символических ссылок
+# (etc/dinit.d/boot.d/zram-setup -> ../zram-setup).
+
+[package]
+name = "ru-linux-base-settings"
+version = "1.0"
+release = 1
+description = "Мета-пакет системных настроек ru-linux: overlay /etc, /boot, /usr из ru-linux/settings (mimalloc, ZRAM, CAKE/BBR, Limine, dinit)"
+license = "BSD-2-Clause"
+group = "base"
+homepage = "https://github.com/ru-linux/settings"
+
+[source]
+git = "https://github.com/ru-linux/settings"
+branch = "main"
+commit = "f015eed1513d371ad420b8e06a4bf00c87802428"
+
+[dependencies]
+build = []
+# util-linux >= 2.38 — unshare --map-user/--map-group для /usr/bin/no-mimalloc
+#   (см. base/util-linux: версия 2.42.4);
+# kmod — modprobe в zram-setup.sh; dinit-chimera — early-скрипты и boot.d;
+# mimalloc — /usr/lib/libmimalloc.so для /etc/ld.so.preload;
+# Limine — загрузчик для /boot/limine/limine.conf.
+runtime = ["util-linux", "kmod", "dinit-chimera", "mimalloc", "Limine"]
+
+[build]
+system = "custom"
+profile = "server-v3"
+options = []
+build = [
+    '''test -d boot
+test -d etc
+test -d usr
+test -L etc/dinit.d/boot.d/zram-setup''',
+]
+install = [
+    '''mkdir -p "$DESTDIR/boot" "$DESTDIR/etc" "$DESTDIR/usr"
+cp -a boot/. "$DESTDIR/boot/"
+cp -a etc/. "$DESTDIR/etc/"
+cp -a usr/. "$DESTDIR/usr/"
+chmod 0755 "$DESTDIR/usr/bin/no-mimalloc" "$DESTDIR/etc/dinit.d/scripts/zram-setup.sh"
+chmod 0644 "$DESTDIR/boot/limine/limine.conf" "$DESTDIR/etc/ld.so.preload" "$DESTDIR/etc/os-release" "$DESTDIR/etc/hostname" "$DESTDIR/etc/apk/repositories" "$DESTDIR/etc/sysctl.d/10-ru-linux-memory.conf" "$DESTDIR/etc/sysctl.d/20-ru-linux-network.conf" "$DESTDIR/etc/sysctl.d/30-ru-linux-desktop.conf" "$DESTDIR/etc/dinit.d/config/zram.conf" "$DESTDIR/etc/dinit.d/zram-setup" "$DESTDIR/etc/security/limits.d/99-ru-linux-realtime.conf" "$DESTDIR/etc/profile.d/10-ru-linux-env.sh"''',
+]

@@ -1,0 +1,168 @@
+# =============================================================================
+#  ru-linux :: профиль компиляции сборочного сервера
+# =============================================================================
+#  Этим профилем ru-linux/builder собирает ВСЕ бинарные .apk пакеты,
+#  которые попадают в публичный репозиторий и на установочный ISO.
+#
+#  Базовая ISA: x86-64-v3 (AVX, AVX2, BMI1, BMI2, FMA, F16C, LZCNT, MOVBE).
+#  Поддерживаются Intel Haswell (2013) и новее, AMD Excavator (2015), все Zen.
+#  CPU без x86-64-v3 (включая бюджетные Pentium/Celeron без AVX) не
+#  поддерживаются намеренно.
+#
+#  Правила композиции флагов (контракт для ru-linux/builder):
+#    CPPFLAGS = Σ groups[*].cppflags
+#    CFLAGS   = Σ groups[*].cflags
+#    CXXFLAGS = Σ groups[*].cxxflags  (если ключ отсутствует — копия cflags)
+#    LDFLAGS  = toolchain.ldflags + Σ groups[*].ldflags
+#    RUSTFLAGS= toolchain.rustflags + Σ groups[*].rustflags
+#  Порядок групп фиксирован ключом [profile].flag_order. Рецепт может
+#  отключить группу через [build].flags_disable или заменить её целиком
+#  через [build.flags.<group>].
+# =============================================================================
+
+[profile]
+name = "server-v3"
+description = "Серверная сборка пакетов ru-linux: x86-64-v3, -O3, ThinLTO, Clang/LLVM + LLD"
+# Где профиль разрешено применять: "server" — пакеты публикуются в общий репозиторий.
+scope = "server"
+target = "x86_64-unknown-linux-gnu"
+march = "x86-64-v3"
+mtune = "generic"
+default_toolchain = "llvm"
+flag_order = ["arch", "optimize", "lto", "hardening"]
+
+# -----------------------------------------------------------------------------
+#  Тулчейны
+# -----------------------------------------------------------------------------
+[toolchains.llvm]
+description = "Основной стек ru-linux: Clang + LLD + LLVM binutils"
+cc = "clang"
+cxx = "clang++"
+ld = "ld.lld"
+ar = "llvm-ar"
+nm = "llvm-nm"
+ranlib = "llvm-ranlib"
+strip = "llvm-strip"
+objcopy = "llvm-objcopy"
+objdump = "llvm-objdump"
+readelf = "llvm-readelf"
+thinlto = true
+# -fuse-ld=lld   : линковка через LLD (многопоточный, в разы быстрее GNU ld/bfd).
+# --icf=safe     : Identical Code Folding — сливает побайтно одинаковые функции,
+#                  адрес которых не берётся (clang по умолчанию эмитит .llvm_addrsig),
+#                  уменьшает .text и давление на I-cache без изменения семантики.
+ldflags = ["-fuse-ld=lld", "-Wl,--icf=safe"]
+rustflags = ["-Clinker=clang", "-Clink-arg=-fuse-ld=lld"]
+
+[toolchains.gnu]
+description = "Запасной GCC + GNU binutils: только для проектов, официально не собираемых Clang (glibc)"
+cc = "gcc"
+cxx = "g++"
+ld = "ld.bfd"
+ar = "gcc-ar"
+nm = "gcc-nm"
+ranlib = "gcc-ranlib"
+strip = "strip"
+objcopy = "objcopy"
+objdump = "objdump"
+readelf = "readelf"
+# -flto=thin — флаг Clang; GCC его не понимает. Рецепт с toolchain = "gnu"
+# обязан отключить группу "lto" (это проверяет tools/validate_recipes.py).
+thinlto = false
+ldflags = ["-fuse-ld=bfd"]
+rustflags = []
+
+# -----------------------------------------------------------------------------
+#  Группы флагов
+# -----------------------------------------------------------------------------
+[flags.arch]
+# -march=x86-64-v3 : разрешает компилятору AVX/AVX2/FMA/BMI1/BMI2/LZCNT/MOVBE
+#                    во всей системе (автовекторизация на 256-битных регистрах,
+#                    tzcnt/lzcnt вместо bsf/bsr, pdep/pext, shlx/sarx).
+# -mtune=generic   : планирование инструкций без перекоса под одну микроархитектуру —
+#                    пакеты одинаково исполняются на Intel и AMD.
+cflags = ["-march=x86-64-v3", "-mtune=generic"]
+rustflags = ["-Ctarget-cpu=x86-64-v3"]
+
+[flags.optimize]
+# -O3                          : агрессивная оптимизация (векторизация циклов, инлайнинг, unswitching).
+# -pipe                        : промежуточные файлы через пайпы, без записи во временную ФС.
+# -fno-semantic-interposition  : вызовы функций внутри одного .so связываются напрямую
+#                                и инлайнятся; LD_PRELOAD для внешних вызовов (mimalloc
+#                                через /etc/ld.so.preload) продолжает работать.
+# -fomit-frame-pointer         : освобождает %rbp как регистр общего назначения.
+# -fno-plt                     : внешние вызовы идут через GOT напрямую, без PLT-трамплина.
+cflags = ["-O3", "-pipe", "-fno-semantic-interposition", "-fomit-frame-pointer", "-fno-plt"]
+# -Wl,-O2                    : оптимизация хеш-таблиц символов на этапе линковки.
+# -Wl,--as-needed            : DT_NEEDED только для реально используемых библиотек —
+#                              меньше работы ld.so при старте каждого процесса.
+# -Wl,--hash-style=gnu       : только DT_GNU_HASH (bloom-фильтр); устаревший SysV DT_HASH не пишется.
+# -Wl,-z,now                 : немедленное связывание — обязательная пара к -fno-plt.
+# -Wl,-z,pack-relative-relocs: компактные относительные релокации DT_RELR (glibc >= 2.36,
+#                              LLD >= 15): меньше размер .so и быстрее загрузка PIE/DSO.
+ldflags = ["-Wl,-O2", "-Wl,--as-needed", "-Wl,--hash-style=gnu", "-Wl,-z,now", "-Wl,-z,pack-relative-relocs"]
+
+[flags.lto]
+# ThinLTO: межмодульный инлайнинг и девиртуализация с параллельным бэкендом
+# (масштабируется на все ядра, в отличие от монолитного -flto=full).
+# -Wl,--lto-O3 явно задаёт уровень оптимизации LTO-бэкенда в LLD
+# (по умолчанию LLD использует O2 независимо от -O3 при компиляции).
+cflags = ["-flto=thin"]
+ldflags = ["-flto=thin", "-Wl,--lto-O3"]
+
+[flags.hardening]
+# Защитные флаги с накладными расходами порядка единиц процентов; рецепт может
+# отключить группу, если проект реализует собственное усиление (glibc, ядро, Limine).
+cppflags = ["-D_FORTIFY_SOURCE=3"]
+cflags = ["-fstack-protector-strong", "-fstack-clash-protection", "-fcf-protection=full"]
+ldflags = ["-Wl,-z,relro"]
+
+# -----------------------------------------------------------------------------
+#  Сборка ядра Linux
+# -----------------------------------------------------------------------------
+#  Kbuild игнорирует CFLAGS/LDFLAGS окружения: флаги передаются только через
+#  KCFLAGS, а LTO включается символом Kconfig. builder экспортирует:
+#    KMAKEFLAGS      = join(make_flags)
+#    KCFLAGS         = join(kcflags)
+#    KCONFIG_FRAGMENT= join(kconfig) + join(variant.kconfig)
+[kernel]
+# LLVM=1 — clang, ld.lld, llvm-ar/nm/objcopy/objdump/readelf/strip и встроенный ассемблер.
+make_flags = ["LLVM=1"]
+# -march=x86-64-v3 перекрывает -march=x86-64 из arch/x86/Makefile; SIMD остаётся
+# запрещён собственными -mno-sse/-mno-avx ядра, но BMI1/BMI2/LZCNT/MOVBE доступны.
+kcflags = ["-march=x86-64-v3", "-mtune=generic", "-O3"]
+kconfig = ["LTO_NONE=n", "LTO_CLANG_THIN=y"]
+
+# -----------------------------------------------------------------------------
+#  Раскладка файловой системы (merged /usr, /usr/sbin -> /usr/bin)
+# -----------------------------------------------------------------------------
+[paths]
+prefix = "/usr"
+bindir = "/usr/bin"
+sbindir = "/usr/bin"
+libdir = "/usr/lib"
+libexecdir = "/usr/lib"
+includedir = "/usr/include"
+datadir = "/usr/share"
+mandir = "/usr/share/man"
+sysconfdir = "/etc"
+localstatedir = "/var"
+runstatedir = "/run"
+
+# -----------------------------------------------------------------------------
+#  Значения по умолчанию для систем сборки (опции рецепта добавляются после них)
+# -----------------------------------------------------------------------------
+[build_systems.meson]
+# plain — meson не добавляет собственный -O/-g, источник истины — флаги профиля.
+# nodownload — запрет скачивания wrap-подпроектов: сборка герметична.
+options = ["--buildtype=plain", "--wrap-mode=nodownload"]
+
+[build_systems.cmake]
+# None — CMake не добавляет CMAKE_C_FLAGS_<CONFIG>; GNUInstallDirs без lib64.
+options = ["-GNinja", "-DCMAKE_BUILD_TYPE=None", "-DCMAKE_INSTALL_PREFIX=/usr", "-DCMAKE_INSTALL_LIBDIR=lib"]
+
+[build_systems.autotools]
+options = []
+
+[build_systems.make]
+options = []

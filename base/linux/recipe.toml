@@ -8,6 +8,11 @@
 #             ПК пользователя: базовый конфиг -> make localmodconfig (выкидывает
 #             драйверы отсутствующего железа) -> профиль native (-march=native).
 #
+# Эталонный базовый конфиг для Native Kernel Builder — base-x86_64.config
+# в этом каталоге (x86_64_defconfig из ru-linux/linux v7.4-rc5 + фрагмент
+# ru-linux для загрузки без initramfs). Символы фрагмента продублированы
+# в variants.*.kconfig ниже (KCONFIG_FRAGMENT) и защищены kconfig_keep.
+#
 # Переменные окружения шагов (экспортирует ru-linux/builder):
 #   KMAKEFLAGS        профиль [kernel].make_flags        ("LLVM=1")
 #   KCFLAGS           профиль [kernel].kcflags
@@ -84,17 +89,47 @@ profile = "server-v3"
 local_build = false
 localversion = "-ru-linux"
 # Обязательная поддержка загрузки с любых современных накопителей и ФС.
+# Загрузка установленной ОС идёт напрямую по root=PARTLABEL=ru-linux без
+# initramfs (boot/limine/limine.conf из ru-linux/settings), поэтому драйверы
+# корневых контроллеров/дисков и корневых ФС встроены в ядро (=y), а не
+# собраны модулями: модуль корня без initramfs не загрузится до монтирования /.
 kconfig = [
     # Сжатие zstd: bzImage, initramfs, модули (быстрая распаковка при загрузке).
     "KERNEL_GZIP=n", "KERNEL_ZSTD=y", "RD_ZSTD=y",
     "MODULE_COMPRESS=y", "MODULE_COMPRESS_ZSTD=y", "MODULE_DECOMPRESS=y",
+    # Корневые контроллеры и диски встроены (=y) для загрузки без initramfs:
+    # NVMe (основной диск современных ПК), VirtIO (QEMU/VM), SCSI/SATA-AHCI.
+    "BLK_DEV_NVME=y", "VIRTIO_BLK=y", "VIRTIO_PCI=y",
+    "SCSI_MOD=y", "BLK_DEV_SD=y", "SATA_AHCI=y",
     # ФС: корень ext4/btrfs/xfs встроены (загрузка без initramfs), съёмные — модули.
     "EXT4_FS=y", "BTRFS_FS=y", "XFS_FS=y", "EXFAT_FS=m", "NTFS3_FS=m",
     # ESP (FAT32) для Limine: vfat + кодовые страницы, иначе ESP не смонтировать.
     "VFAT_FS=y", "NLS_CODEPAGE_437=y", "NLS_ISO8859_1=y", "NLS_UTF8=y",
     # USB-накопители (включая UASP) и клавиатуры.
-    "USB_XHCI_HCD=y", "USB_XHCI_PCI=y", "BLK_DEV_SD=y", "USB_STORAGE=m", "USB_UAS=m",
+    "USB_XHCI_HCD=y", "USB_XHCI_PCI=y", "USB_STORAGE=m", "USB_UAS=m",
     "USB_HID=y", "HID_GENERIC=y",
+    # ZRAM/zstd для сжатого свопа (ru-linux/settings: dinit zram-setup,
+    # etc/dinit.d/config/zram.conf, sysctl vm.swappiness=180). ZRAM — tristate
+    # (BLOCK && SYSFS && MMU, select ZSMALLOC); ZRAM_BACKEND_ZSTD — bool
+    # бэкенд сжатия ZRAM, появившийся в ядре 6.12+ (drivers/block/zram/Kconfig,
+    # select ZSTD_COMPRESS/ZSTD_DECOMPRESS). Алгоритм zstd выбирается в рантайме
+    # через zramctl, поэтому бэкенда достаточно, дефолтный компрессор не трогаем.
+    "ZRAM=y", "ZRAM_BACKEND_ZSTD=y",
+    # Сеть с минимальными задержками (ru-linux/settings:
+    # etc/sysctl.d/20-ru-linux-network.conf: default_qdisc=cake,
+    # tcp_congestion_control=bbr). NET_SCH_CAKE — tristate sch_cake (CAKE,
+    # устранение bufferbloat); TCP_CONG_BBR — tristate BBR (модель пропускной
+    # способности, требует TCP_CONG_ADVANCED=y из x86_64_defconfig).
+    "NET_SCH_CAKE=y", "TCP_CONG_BBR=y",
+    # User namespaces для /usr/bin/no-mimalloc (unshare --user --map-root-user
+    # для скрытия /etc/ld.so.preload без root). USER_NS — bool (init/Kconfig).
+    "USER_NS=y",
+    # DRM + fbdev для консоли и Wayland: DRM — tristate menuconfig
+    # (drivers/gpu/drm/Kconfig); DRM_FBDEV_EMULATION — bool fbdev-клиент
+    # (drivers/gpu/drm/clients/Kconfig, depends on DRM_CLIENT_SELECTION,
+    # который выбирают DRM_I915/DRM_VIRTIO_GPU/DRM_AMDGPU из defconfig).
+    # Даёт fbcon до старта композитора и совместимость с legacy fbdev.
+    "DRM=y", "DRM_FBDEV_EMULATION=y",
 ]
 # Подпакет linux-headers (UAPI) собирается только из базового варианта.
 install = [
@@ -111,14 +146,40 @@ localversion = "-ru-linux-native"
 kconfig = [
     "KERNEL_GZIP=n", "KERNEL_ZSTD=y", "RD_ZSTD=y",
     "MODULE_COMPRESS=y", "MODULE_COMPRESS_ZSTD=y", "MODULE_DECOMPRESS=y",
+    # Те же встроенные (=y) драйверы корня, ФС, ZRAM/CAKE/BBR/USER_NS/DRM,
+    # что и в generic: localmodconfig не понижает встроенные (=y) до модулей,
+    # а kconfig_keep ниже защищает их от вырезания. Без этих строк native
+    # ядро потеряло бы ZRAM/CAKE/BBR/USER_NS (в defconfig они n) и
+    # восстановилось бы только как =m, что ломает загрузку без initramfs.
+    "BLK_DEV_NVME=y", "VIRTIO_BLK=y", "VIRTIO_PCI=y",
+    "SCSI_MOD=y", "BLK_DEV_SD=y", "SATA_AHCI=y",
+    "EXT4_FS=y", "BTRFS_FS=y", "XFS_FS=y", "VFAT_FS=y",
+    "ZRAM=y", "ZRAM_BACKEND_ZSTD=y",
+    "NET_SCH_CAKE=y", "TCP_CONG_BBR=y",
+    "USER_NS=y",
+    "DRM=y", "DRM_FBDEV_EMULATION=y",
 ]
 # Символы, которые localmodconfig не имеет права выкинуть, даже если модуль
 # в момент сборки не загружен: USB-накопители, популярные ФС, ESP, USB-клавиатуры.
+# Builder (src/kernel/hardware_scan.rs: protect/verify) восстанавливает
+# встроенные (=y) как =y, остальные как =m, и отказывает в публикации, если
+# olddefconfig потерял защищённый символ или понизил встроенный.
 kconfig_keep = [
     "USB_XHCI_HCD", "USB_XHCI_PCI", "BLK_DEV_SD", "USB_STORAGE", "USB_UAS",
     "USB_HID", "HID_GENERIC",
+    # Корневые контроллеры/диски и ФС: встроены (=y) для загрузки без initramfs
+    # (root=PARTLABEL=ru-linux). Без них персональное ядро не загрузится,
+    # если в момент localmodconfig диск/VM не подключены.
+    "BLK_DEV_NVME", "VIRTIO_BLK", "VIRTIO_PCI", "SCSI_MOD", "SATA_AHCI",
     "EXT4_FS", "BTRFS_FS", "XFS_FS", "EXFAT_FS", "NTFS3_FS",
     "VFAT_FS", "NLS_CODEPAGE_437", "NLS_ISO8859_1", "NLS_UTF8",
+    # ZRAM/zstd, CAKE/BBR, USER_NS, DRM/fbdev: требуются ru-linux/settings
+    # (zram-setup, sysctl cake/bbr, no-mimalloc, fbcon/Wayland) и должны
+    # пережить localmodconfig на ПК пользователя при любом железе.
+    "ZRAM", "ZRAM_BACKEND_ZSTD",
+    "NET_SCH_CAKE", "TCP_CONG_BBR",
+    "USER_NS",
+    "DRM", "DRM_FBDEV_EMULATION",
 ]
 # Дополнительные шаги после общего configure.
 configure = [

@@ -1,0 +1,42 @@
+# dash — системный POSIX-интерпретатор /bin/sh ru-linux.
+# Все системные скрипты (dinit-chimera, chimera-live, chimera-install-scripts,
+# шаги рецептов этого репозитория) пишутся под POSIX sh и исполняются dash.
+
+[package]
+name = "dash"
+version = "0.5.13.6"
+release = 1
+description = "Debian Almquist Shell — быстрый POSIX-совместимый /bin/sh"
+license = "BSD-3-Clause AND GPL-2.0-or-later"
+group = "base"
+homepage = "http://gondor.apana.org.au/~herbert/dash/"
+# Пакет предоставляет виртуальную зависимость "sh": рецепты, которым нужен
+# /bin/sh, зависят от "sh", а не от конкретной реализации.
+provides = ["sh"]
+
+[source]
+# Апстрим раздаёт тарболы только по HTTP; основной URL — HTTPS-зеркало pkgsrc.
+# Целостность гарантирует sha256 (сверено с Homebrew, Buildroot и OpenBSD ports).
+url = "https://cdn.netbsd.org/pub/pkgsrc/distfiles/dash-0.5.13.6.tar.gz"
+mirrors = ["http://gondor.apana.org.au/~herbert/dash/files/dash-0.5.13.6.tar.gz"]
+sha256 = "26aac476f476cef391c600cb064417d82a5465d8fc7c4fd56158c276e86538c1"
+
+[dependencies]
+build = ["clang", "lld", "make"]
+runtime = ["glibc"]
+
+[build]
+system = "autotools"
+profile = "server-v3"
+options = [
+    # Без libedit: dash используется как неинтерактивный /bin/sh для скриптов,
+    # строковый редактор только добавил бы зависимость и время загрузки.
+    "--without-libedit",
+]
+install = [
+    # install-exec (стандартная цель automake) ставит только bin_PROGRAMS:
+    # man-страница dash.1 (dist_man_MANS) относится к install-data и в пакет
+    # не попадает — документация не собирается (AI/03 §4 п.1).
+    '''make DESTDIR="$DESTDIR" install-exec
+ln -sf dash "$DESTDIR/usr/bin/sh"''',
+]

@@ -1,0 +1,82 @@
+# dinit — система инициализации (PID 1) и менеджер служб ru-linux.
+# Полная замена systemd: параллельный запуск служб с учётом зависимостей.
+
+[package]
+name = "dinit"
+version = "0.23.0_git20261128"
+release = 1
+description = "Система инициализации и супервизор служб dinit (форк ru-linux/dinit)"
+license = "Apache-2.0"
+group = "base"
+homepage = "https://github.com/ru-linux/dinit"
+
+[source]
+git = "https://github.com/ru-linux/dinit"
+branch = "master"
+commit = "ff559cbb6929d0ad62744e7aa77cb9eb509aadfc"
+
+[dependencies]
+build = ["clang", "lld", "make", "linux-headers"]
+# libgcc (libgcc_s.so.1) — раскрутка стека для C++-исключений libstdc++;
+# подтверждено readelf -d собранного в песочнице /usr/bin/dinit.
+runtime = ["glibc", "libstdc++", "libgcc"]
+
+[build]
+system = "make"
+profile = "server-v3"
+configure = [
+    # Собственный POSIX-скрипт ./configure (не autotools) генерирует mconfig.
+    # Флаги профиля передаются через *_EXTRA: если задать CXXFLAGS/LDFLAGS
+    # напрямую, configure отключает автоопределение и теряет проверенные им
+    # -std=c++11 -fno-rtti (с проверкой совместимости с исключениями).
+    # Наш -O3 идёт после автоматического -Os и перекрывает его, -flto=thin — после -flto.
+    # TEST_*_EXTRA получают те же флаги: модульные тесты линкуют те же объектные
+    # файлы (ThinLTO-биткод), что и dinit, поэтому им нужны ld.lld и -flto=thin —
+    # и тесты проверяют именно код, собранный с флагами server-v3.
+    # Все Linux-фичи заданы явно, без AUTO-детекта по содержимому хоста:
+    #   --enable-shutdown     — свои shutdown/reboot/poweroff/halt (systemctl нет);
+    #   --enable-cgroups      — размещение служб в cgroup v2;
+    #   --disable-capabilities— libcap ещё не упакован, AUTO-режим сделал бы
+    #                           результат зависимым от хоста сборки;
+    #   --enable-ioprio/--enable-oom-adj — Linux API ioprio_set и oom_score_adj,
+    #                           заданы явно вместо проверки linux/ioprio.h на хосте;
+    #   --enable-utmpx        — glibc реализует utmpx полностью (в отличие от musl),
+    #                           dinit ведёт /run/utmp для who/last;
+    #   --disable-strip       — strip и отделение отладочной информации делает builder.
+    '''cxxflags_extra="$CPPFLAGS $CXXFLAGS"
+ldflags_extra="$LDFLAGS"
+unset CXXFLAGS LDFLAGS CPPFLAGS
+./configure \
+    --prefix=/usr \
+    --sbindir=/usr/bin \
+    --syscontrolsocket=/run/dinitctl \
+    --enable-shutdown \
+    --enable-cgroups \
+    --disable-capabilities \
+    --enable-ioprio \
+    --enable-oom-adj \
+    --enable-utmpx \
+    --disable-strip \
+    CXX="$CXX" \
+    CXXFLAGS_EXTRA="$cxxflags_extra" \
+    LDFLAGS_EXTRA="$ldflags_extra" \
+    TEST_CXXFLAGS_EXTRA="$cxxflags_extra" \
+    TEST_LDFLAGS_EXTRA="$ldflags_extra"''',
+]
+build = [
+    # Корневые цели all/install всегда заходят в doc/manpages, где man-страницы
+    # генерируются через m4. Документация по AI/02 не собирается, поэтому
+    # вызываются только подкаталоги build (генерация version.conf/заголовков)
+    # и src (бинарники). Это же убирает неявную сборочную зависимость от m4.
+    'make -C build -j"$JOBS" all',
+    'make -C src -j"$JOBS" all',
+]
+check = [
+    # Модульные тесты dinit (src/tests): проверяют загрузчик служб и логику зависимостей.
+    'make -C src -j"$JOBS" check',
+]
+install = [
+    # Только src: dinit, dinitctl, dinit-check, dinit-monitor и shutdown/reboot/
+    # halt/poweroff/soft-reboot в /usr/bin, без /usr/share/man.
+    'make -C src DESTDIR="$DESTDIR" install',
+]

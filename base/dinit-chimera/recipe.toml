@@ -1,0 +1,39 @@
+# dinit-chimera — набор базовых служб и скриптов ранней инициализации для dinit:
+# монтирование ФС, fsck, модули ядра, udev/devd, сеть lo, hostname, sysctl, swap, zram.
+
+[package]
+name = "dinit-chimera"
+version = "0.99.25_git20261109"
+release = 1
+description = "Базовые службы и скрипты ранней загрузки для dinit (форк ru-linux/dinit-chimera)"
+license = "BSD-2-Clause"
+group = "base"
+homepage = "https://github.com/ru-linux/dinit-chimera"
+
+[source]
+git = "https://github.com/ru-linux/dinit-chimera"
+branch = "master"
+commit = "e7e37f55c672d3db513b9a43c5fec4708b0917bf"
+
+[dependencies]
+build = ["meson", "ninja", "pkgconf", "clang", "lld", "kmod", "linux-headers"]
+# sh          — все early-скрипты написаны под POSIX sh (dash);
+# chimerautils— awk/grep/sed/mkdir/mount-хелперы в скриптах;
+# util-linux  — mount, fsck, blkid, sulogin; kmod — modprobe в early-modules.
+runtime = ["dinit", "sh", "chimerautils", "util-linux", "kmod"]
+
+[build]
+system = "meson"
+profile = "server-v3"
+options = [
+    # Merged /usr: /bin, /sbin и /usr/sbin — симлинки на /usr/bin,
+    # поэтому PATH для init содержит единственный каталог.
+    "-Ddefault-path-env=/usr/bin",
+]
+install = [
+    # Апстрим ставит man-страницы безусловно (install_man, опции отключения нет),
+    # поэтому после штатной установки каталог man удаляется (AI/03 §4 п.1).
+    # meson install --tags не используется: файлы без тега молча пропускаются.
+    '''meson install -C "$BUILDDIR" --no-rebuild --destdir "$DESTDIR"
+rm -rf "$DESTDIR/usr/share/man"''',
+]

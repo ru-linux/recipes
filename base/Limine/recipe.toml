@@ -1,0 +1,50 @@
+# Limine — загрузчик ru-linux (замена GRUB2). Собирается только UEFI x86-64:
+# устаревшие BIOS/CSM и 32-битный UEFI (IA-32) не поддерживаются.
+
+[package]
+name = "Limine"
+version = "12.11.3"
+release = 1
+description = "Современный UEFI-загрузчик Limine (форк ru-linux/Limine), только x86-64 UEFI"
+license = "BSD-2-Clause"
+group = "base"
+homepage = "https://github.com/ru-linux/Limine"
+
+[source]
+git = "https://github.com/ru-linux/Limine"
+# Ветка стабильных релизов 12.x; коммит = релиз 12.11.3 (тег v12.11.3 апстрима).
+branch = "v12.x"
+commit = "7166c8600f2aba95b4ea171f4cf4131515f8ea1e"
+
+[dependencies]
+# nasm — ассемблерные части UEFI-порта; mtools — сборка FAT-образа
+# limine-uefi-cd.bin для El Torito на ISO; autoconf/automake/git — ./bootstrap.
+build = ["clang", "lld", "llvm", "make", "nasm", "mtools", "autoconf", "automake", "git"]
+# Утилита /usr/bin/limine (enroll-config, проверка конфигов) линкуется с libc.
+runtime = ["glibc"]
+
+[build]
+system = "autotools"
+profile = "server-v3"
+# ./bootstrap клонирует зафиксированные по коммитам зависимости (freestanding-c-hdrs,
+# PicoEFI, Flanterm, libfdt ...) с GitHub — фазе prepare нужна сеть.
+prepare_network = true
+prepare = [
+    './bootstrap',
+]
+options = [
+    "--enable-uefi-x86-64",
+    # Контейнер limine-uefi-cd.bin для загрузки Live-ISO через UEFI.
+    "--enable-uefi-cd",
+    "--disable-bios",
+    "--disable-bios-cd",
+    "--disable-bios-pxe",
+    "--disable-uefi-ia32",
+    # Сам загрузчик — freestanding-код, работающий в среде прошивки до ядра.
+    # Задаём его флаги явно: без -march=x86-64-v3 (в среде UEFI AVX не включён —
+    # CR4.OSXSAVE/XCR0 настраивает уже ОС), без LTO и -O3. configure Limine иначе
+    # заимствовал бы -O3 из CFLAGS. Флаги профиля применяются только к хостовой
+    # утилите /usr/bin/limine.
+    "CFLAGS_FOR_TARGET=-O2 -pipe",
+    "LDFLAGS_FOR_TARGET=",
+]

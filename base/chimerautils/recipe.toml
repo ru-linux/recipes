@@ -1,0 +1,54 @@
+# chimerautils — базовые утилиты ru-linux из FreeBSD (ls, cp, mv, rm, grep, sed,
+# awk, find, xargs, diff, patch, install ...). Полная замена GNU coreutils,
+# findutils, diffutils, grep, sed, gawk в целевой системе.
+
+[package]
+name = "chimerautils"
+version = "15.1.2_git20261129"
+release = 1
+description = "Базовые утилиты пользовательского пространства на основе FreeBSD (форк ru-linux/chimerautils)"
+license = "BSD-2-Clause AND BSD-3-Clause"
+group = "base"
+homepage = "https://github.com/ru-linux/chimerautils"
+
+[source]
+git = "https://github.com/ru-linux/chimerautils"
+branch = "master"
+commit = "ea1887f353389fa0c5ea422473337d3075d0b2f3"
+
+[dependencies]
+# flex + byacc — генерация парсеров awk/bc/expr; libxo — обязательный
+# структурированный вывод FreeBSD-утилит; acl — ACL в cp/mv/ls.
+build = [
+    "meson", "ninja", "pkgconf", "clang", "lld", "flex", "byacc", "linux-headers",
+    "libxo", "acl", "openssl", "libedit", "ncurses", "zlib", "xz", "zstd",
+]
+runtime = ["glibc", "libxo", "acl", "openssl", "libedit", "ncurses", "zlib", "xz", "zstd"]
+
+[build]
+system = "meson"
+profile = "server-v3"
+options = [
+    # Внутренние хелперы — в собственный подкаталог, а не в общий /usr/lib.
+    "--libexecdir=/usr/lib/chimerautils",
+    # Собственные realpath/readlink chimerautils вместо GNU-совместимых.
+    "-Dchimera_realpath=enabled",
+    # bzip2 не поддерживаем: в ru-linux сжатие только zstd (и gzip/xz для
+    # распаковки чужих архивов); минус одна библиотека в базовой системе.
+    "-Dbzip2=disabled",
+    "-Dzstd=enabled",
+    "-Dlzma=enabled",
+    "-Dzlib=enabled",
+    # SELinux и PAM в базовых утилитах не используются; явное disabled
+    # исключает automagic-зависимость от содержимого хоста сборки.
+    "-Dselinux=disabled",
+    "-Dpam=disabled",
+    "-Dtiny=disabled",
+]
+install = [
+    # Апстрим ставит man-страницы безусловно (install_man, опции отключения нет),
+    # поэтому после штатной установки каталог man удаляется (AI/03 §4 п.1).
+    # meson install --tags не используется: файлы без тега молча пропускаются.
+    '''meson install -C "$BUILDDIR" --no-rebuild --destdir "$DESTDIR"
+rm -rf "$DESTDIR/usr/share/man"''',
+]

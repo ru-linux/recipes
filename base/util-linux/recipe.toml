@@ -1,0 +1,131 @@
+# util-linux — базовые системные утилиты ru-linux (Linux-специфичные):
+# mount/umount, swapon/swapoff, mkswap, zramctl, unshare, lsblk, blkid, fsck,
+# losetup, agetty, fdisk/sfdisk, hwclock и вспомогательные программы.
+#
+# Пакет закрывает критические runtime-зависимости:
+#   * ru-linux-base-settings — unshare (>= 2.38: --map-user/--map-group для
+#     /usr/bin/no-mimalloc), mount;
+#   * etc/dinit.d/scripts/zram-setup.sh из ru-linux/settings — zramctl,
+#     mkswap, swapon, swapoff;
+#   * dinit-chimera — mount/umount (fs-fstab.sh), fsck, blkid, sulogin.
+#
+# Сборка без systemd/PAM/SELinux и прочего легаси; BSD-утилиты, которые уже
+# предоставляет chimerautils (hexdump, logger, wall, write, kill, script,
+# su, flock, switch_root ...), здесь отключены, чтобы не дублировать файлы
+# в .apk. Мелкие Linux-утилиты остаются на авто-детекте: при отсутствии
+# необязательных библиотек (ncurses, readline, PAM) они просто не собираются.
+
+[package]
+name = "util-linux"
+version = "2.42.4"
+release = 1
+description = "Системные утилиты Linux: mount, swapon, mkswap, zramctl, unshare, lsblk — без systemd и легаси"
+license = "GPL-2.0-or-later AND LGPL-2.1-or-later AND BSD-3-Clause AND MIT"
+group = "base"
+homepage = "https://github.com/util-linux/util-linux"
+
+[source]
+# Официальный тег апстрима. codeload.github.com раздаёт байт-идентичный
+# GitHub archive; версию meson определяет tools/git-version-gen по первой
+# строке NEWS (проверено: "2.42.4", exit 0 — .tarball-version в GitHub
+# tarball отсутствует, fallback поддержан апстримом).
+url = "https://codeload.github.com/util-linux/util-linux/tar.gz/refs/tags/v2.42.4"
+# sha256 вычислен локально из скачанного tarball (18 МБ, верхний каталог
+# util-linux-2.42.4/ распаковывается builder'ом с --strip-components 1).
+sha256 = "e1d38037dab761a2d39114d88a6744ffd5a4576efa29fe41e1dfbd8453891fe7"
+
+[dependencies]
+# meson/ninja/pkgconf — сборка (meson.setup находит bison/flex/python3
+# безусловно: find_program без required:false, поэтому bison и flex
+# обязательны); linux-headers — UAPI ядра: include/mountutils.h включает
+# <linux/mount.h> безусловно, плюс <linux/fs.h>, <linux/blkzoned.h>,
+# <linux/pr.h> в libblkid/libmount/sys-utils (60 включений linux/*).
+build = ["meson", "ninja", "pkgconf", "clang", "lld", "bison", "flex", "linux-headers"]
+# libblkid/libmount/libsmartcols/libuuid — внутренние библиотеки пакета;
+# systemd/PAM/SELinux/cryptsetup отключены опциями, внешних рантайм-зависимостей нет.
+runtime = ["glibc"]
+
+[build]
+system = "meson"
+profile = "server-v3"
+options = [
+    # --- systemd и legacy-интеграция: явный disabled, а не automagic,
+    # чтобы содержимое хоста сборки не влияло на результат (AI/03 §4).
+    "-Dsystemd=disabled",
+    "-Dsysvinit=disabled",
+    "-Dselinux=disabled",
+    "-Daudit=disabled",
+    "-Dsmack=disabled",
+    "-Dnls=disabled",
+    "-Dtranslate-docs=disabled",
+    "-Dlibuser=disabled",
+    "-Dlibutempter=disabled",
+    "-Dcryptsetup=disabled",
+    "-Dcryptsetup-dlopen=disabled",
+    "-Dmagic=disabled",
+    "-Deconf=disabled",
+    "-Dlibpcre2-posix=disabled",
+    "-Dbuild-python=disabled",
+    # Тестовые программы apстрима (test_*) в пакет не нужны (AI/03 §4 п.1).
+    "-Dprogram-tests=false",
+    # --- дубликаты chimerautils (FreeBSD userland): отключены, чтобы два
+    # пакета не ставили одни и те же файлы в /usr/bin.
+    "-Dbuild-hexdump=disabled",
+    "-Dbuild-logger=disabled",
+    "-Dbuild-wall=disabled",
+    "-Dbuild-write=disabled",
+    "-Dbuild-mesg=disabled",
+    "-Dbuild-ul=disabled",
+    "-Dbuild-rev=disabled",
+    "-Dbuild-col=disabled",
+    "-Dbuild-colrm=disabled",
+    "-Dbuild-getopt=disabled",
+    "-Dbuild-look=disabled",
+    "-Dbuild-whereis=disabled",
+    "-Dbuild-kill=disabled",
+    "-Dbuild-script=disabled",
+    "-Dbuild-su=disabled",
+    "-Dbuild-fallocate=disabled",
+    "-Dbuild-flock=disabled",
+    "-Dbuild-fsfreeze=disabled",
+    "-Dbuild-isosize=disabled",
+    "-Dbuild-mcookie=disabled",
+    "-Dbuild-ctrlaltdel=disabled",
+    "-Dbuild-setarch=disabled",
+    "-Dbuild-switch_root=disabled",
+    "-Dbuild-pivot_root=disabled",
+    # addpart/delpart есть в chimerautils; partx жертвуется ради отсутствия
+    # дублей (resizepart также в chimerautils).
+    "-Dbuild-partx=disabled",
+    # ionice/taskset уже в chimerautils; chrt/coresched можно вернуть позже.
+    "-Dbuild-schedutils=disabled",
+    # --- легаси без использования в ru-linux: параллельный порт (tunelp),
+    # древние ФС (cramfs/bfs/minix), sysv newgrp (setuid, без shadow).
+    "-Dbuild-tunelp=disabled",
+    "-Dbuild-cramfs=disabled",
+    "-Dbuild-bfs=disabled",
+    "-Dbuild-minix=disabled",
+    "-Dbuild-newgrp=disabled",
+    # --- критические утилиты включены явно (default auto мог бы молча
+    # не собрать их при отсутствии необязательной зависимости):
+    "-Dbuild-unshare=enabled",
+    "-Dbuild-zramctl=enabled",
+    "-Dbuild-swapon=enabled",
+    "-Dbuild-swapoff=enabled",
+    "-Dbuild-mount=enabled",
+    "-Dbuild-lsblk=enabled",
+    # Внутренние библиотеки, без которых не соберутся обязательные утилиты:
+    # mount/umount/swapon — libmount; lsblk/swapon/zramctl — libsmartcols;
+    # mkswap/lsblk/blkid — libblkid; mkswap — libuuid.
+    "-Dbuild-libmount=enabled",
+    "-Dbuild-libsmartcols=enabled",
+    "-Dbuild-libblkid=enabled",
+    "-Dbuild-libuuid=enabled",
+    # Merged /usr (профиль server-v3: sbindir = /usr/bin): mkswap, swapon,
+    # zramctl, blkid, fsck, hwclock, agetty ставятся в /usr/bin — PATH
+    # dinit-chimera (default-path-env=/usr/bin) содержит только его.
+    "-Dsbindir=/usr/bin",
+    # Абсолютный /etc для _PATH_SYSCONFDIR (mount-хелперы и пр.); при
+    # prefix=/usr meson и так даёт /etc, фиксируем явно для воспроизводимости.
+    "-Dsysconfdir=/etc",
+]

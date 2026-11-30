@@ -1,0 +1,66 @@
+# kmod — утилиты для работы с модулями ядра Linux: modprobe, depmod, lsmod,
+# rmmod, insmod, modinfo (все — симлинки на единственный бинарник /usr/bin/kmod).
+#
+# Закрывает критические зависимости:
+#   * base/linux — depmod при modules_install (build-зависимость ядра);
+#   * dinit-chimera — modprobe в ранних скриптах (early-modules, zram);
+#   * ru-linux-base-settings — modprobe в etc/dinit.d/scripts/zram-setup.sh.
+#
+# Модули ядра ru-linux сжаты zstd (CONFIG_MODULE_COMPRESS_ZSTD=y в
+# base/linux/base-x86_64.config), поэтому поддержка zstd обязательна.
+
+[package]
+name = "kmod"
+version = "34.4"
+release = 1
+description = "Утилиты модулей ядра (modprobe, depmod, lsmod, rmmod, insmod, modinfo) с поддержкой сжатия zstd"
+license = "LGPL-2.1-or-later AND GPL-2.0-or-later"
+group = "base"
+homepage = "https://github.com/kmod-project/kmod"
+
+[source]
+# Официальный тег апстрима (релиз v34.4). Версия зашита в project()
+# meson.build ('34.4') — git-version-gen не нужен.
+url = "https://codeload.github.com/kmod-project/kmod/tar.gz/refs/tags/v34.4"
+# sha256 вычислен локально из скачанного tarball (288 КБ, верхний каталог
+# kmod-34.4/ распаковывается builder'ом с --strip-components 1).
+sha256 = "57dd1236684071ead9a67eb8be42c369f1b67aa7280659616cc75f7e8b69f625"
+
+[dependencies]
+# zstd — libzstd >= 1.4.4 через pkg-config для чтения .ko.zst; linux-headers
+# не нужны: все включения <linux/*> (56 шт.) только в testsuite/, которое
+# отключено опцией build-tests=false, а libkmod использует bundled
+# shared/missing.h.
+build = ["meson", "ninja", "pkgconf", "clang", "lld", "zstd"]
+# glibc в runtime не указывается: libc подразумевается базовой системой —
+# так же поступают base/linux (runtime = ["kmod"]) и base/dinit-chimera.
+# Явная зависимость от glibc замыкала бы цикл
+#   glibc -[build]-> linux -[build+runtime]-> kmod -[runtime]-> glibc
+# (glibc собирается с linux-headers из пакета linux, а ядру нужен depmod
+# из kmod). Функционально libc в целевой системе гарантирована, а на
+# установку kmod.apk тянет libc транзитивно зависимость zstd.
+runtime = ["zstd"]
+
+[build]
+system = "meson"
+profile = "server-v3"
+options = [
+    # zstd обязателен: depmod/modprobe должны индексировать и загружать
+    # сжатые модули .ko.zst из нашего ядра (MODULE_COMPRESS_ZSTD=y).
+    "-Dzstd=enabled",
+    # xz/gzip-модули и подписи модулей (CONFIG_MODULE_SIG) в ru-linux не
+    # используются — liblzma/zlib/libcrypto в базовую систему не тянем.
+    "-Dxz=disabled",
+    "-Dzlib=disabled",
+    "-Dopenssl=disabled",
+    # Весь содержимое пакета — бинарники kmod и симлинки (default true,
+    # явно, чтобы содержимое пакета было зафиксировано в рецепте).
+    "-Dtools=true",
+    # man-страницы строятся через scdoc (find_program без fallback) —
+    # документация по AI/03 §4 п.1 не собирается.
+    "-Dmanpages=false",
+    # Merged /usr (профиль server-v3: sbindir = /usr/bin): симлинки
+    # depmod/modprobe/lsmod/... создаются рядом с /usr/bin/kmod, куда
+    # смотрит PATH dinit-chimera (default-path-env=/usr/bin).
+    "-Dsbindir=/usr/bin",
+]

@@ -15,10 +15,11 @@ homepage = "http://gondor.apana.org.au/~herbert/dash/"
 provides = ["sh"]
 
 [source]
-# Апстрим раздаёт тарболы только по HTTP; основной URL — HTTPS-зеркало pkgsrc.
+# Единственный источник — HTTPS-зеркало pkgsrc (апстрим gondor.apana.org.au
+# раздаёт тарболы только по HTTP, незащищённое зеркало исключено: его байты
+# невозможно сверить с sha256 из песочницы, а builder берёт только [source].url).
 # Целостность гарантирует sha256 (сверено с Homebrew, Buildroot и OpenBSD ports).
 url = "https://cdn.netbsd.org/pub/pkgsrc/distfiles/dash-0.5.13.6.tar.gz"
-mirrors = ["http://gondor.apana.org.au/~herbert/dash/files/dash-0.5.13.6.tar.gz"]
 sha256 = "26aac476f476cef391c600cb064417d82a5465d8fc7c4fd56158c276e86538c1"
 
 [dependencies]

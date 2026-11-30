@@ -1,0 +1,42 @@
+# =============================================================================
+#  ru-linux :: профиль локальной сборки на ПК пользователя
+# =============================================================================
+#  Используется модулем Native Kernel Builder в ru-linux/builder для
+#  персональной сборки ядра ru-linux/linux прямо на машине пользователя
+#  (make localmodconfig + -march=native). Результат НЕ переносим на другие CPU,
+#  поэтому scope = "local": tools/validate_recipes.py запрещает использовать этот
+#  профиль для пакетов серверного репозитория (только в вариантах рецептов
+#  с local_build = true).
+#
+#  Наследование: таблицы из server-v3 сливаются рекурсивно, массивы и скаляры
+#  из этого файла ЗАМЕНЯЮТ родительские целиком. Поэтому тулчейны, группы
+#  optimize/lto/hardening, [paths] и [build_systems] берутся из server-v3,
+#  а здесь переопределяется только то, что зависит от конкретного CPU.
+# =============================================================================
+
+[profile]
+name = "native"
+inherits = "server-v3"
+description = "Локальная сборка на ПК пользователя: -march=native -mtune=native (персональное ядро)"
+scope = "local"
+march = "native"
+mtune = "native"
+
+[flags.arch]
+# -march=native : компилятор опрашивает CPUID текущего процессора и включает ВСЕ
+#                 его расширения (AVX-512, VAES, VPCLMULQDQ, AMX, APX и т.д.),
+#                 которых нет в базовом x86-64-v3.
+# -mtune=native : модель конвейера/кэшей именно этой микроархитектуры
+#                 (latency/throughput инструкций, ширина декодера, размеры кэшей).
+cflags = ["-march=native", "-mtune=native"]
+rustflags = ["-Ctarget-cpu=native"]
+
+[kernel]
+make_flags = ["LLVM=1"]
+# KCFLAGS добавляются в конец командной строки компилятора, поэтому
+# -march=native перекрывает -march=x86-64 из arch/x86/Makefile.
+kcflags = ["-march=native", "-mtune=native", "-O3"]
+# X86_NATIVE_CPU (arch/x86/Kconfig.cpu, есть в ru-linux/linux 7.4) — штатный
+# механизм Kbuild: добавляет -march=native в KBUILD_CFLAGS и
+# -Ctarget-cpu=native в KBUILD_RUSTFLAGS, т.е. покрывает и Rust-драйверы.
+kconfig = ["LTO_NONE=n", "LTO_CLANG_THIN=y", "X86_NATIVE_CPU=y"]

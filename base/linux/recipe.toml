@@ -1,0 +1,140 @@
+# linux — ядро ru-linux из форка ru-linux/linux.
+#
+# Рецепт описывает ДВА режима сборки (варианта):
+#   generic — универсальное базовое ядро, собирается на сервере профилем
+#             server-v3, ставится с ISO и всегда остаётся резервным пунктом
+#             меню Limine;
+#   native  — персональное ядро, собирается Native Kernel Builder'ом прямо на
+#             ПК пользователя: базовый конфиг -> make localmodconfig (выкидывает
+#             драйверы отсутствующего железа) -> профиль native (-march=native).
+#
+# Переменные окружения шагов (экспортирует ru-linux/builder):
+#   KMAKEFLAGS        профиль [kernel].make_flags        ("LLVM=1")
+#   KCFLAGS           профиль [kernel].kcflags
+#   KCONFIG_FRAGMENT  профиль [kernel].kconfig + variants.<v>.kconfig (SYM=y|m|n|значение)
+#   KCONFIG_KEEP      variants.<v>.kconfig_keep (символы, которые нельзя потерять)
+#   KERNEL_LOCALVERSION  variants.<v>.localversion
+#   LSMOD             (только native, опционально) снимок lsmod для localmodconfig
+
+[package]
+name = "linux"
+version = "7.4_rc5"
+release = 1
+description = "Ядро Linux для ru-linux (форк ru-linux/linux): базовое и персональное -march=native"
+license = "GPL-2.0-only"
+group = "base"
+homepage = "https://github.com/ru-linux/linux"
+
+[source]
+git = "https://github.com/ru-linux/linux"
+branch = "master"
+# Закреплённый коммит: тег v7.4-rc5 в форке. Обновление ядра = смена commit/version.
+commit = "fe6ff8d5d675c01793b9f051d16055dd4aa75244"
+# История ядра > 5 ГБ: builder клонирует только нужный коммит (--depth=1).
+shallow = true
+
+[dependencies]
+# perl     — scripts/kconfig/streamline_config.pl (localmodconfig);
+# elfutils — libelf для objtool (ORC-unwinder, x86_64);
+# openssl  — certs/extract-cert и scripts/sign-file;
+# zstd     — сжатие bzImage, initramfs и модулей; kmod — depmod при modules_install.
+build = ["clang", "lld", "llvm", "make", "bc", "bison", "flex", "perl", "python", "elfutils", "openssl", "zstd", "kmod", "cpio"]
+runtime = ["kmod"]
+
+[build]
+system = "custom"
+profile = "server-v3"
+# Kbuild не читает CFLAGS/LDFLAGS окружения — все флаги ядра задаются через
+# [kernel] профиля (KCFLAGS + Kconfig), пользовательские группы не применяются.
+flags_disable = ["arch", "optimize", "lto", "hardening"]
+default_variant = "generic"
+
+# Шаги общие для обоих вариантов; различаются только переменные окружения.
+configure = [
+    # Временная база до появления скоростного ru-linux_defconfig в форке (Этап 3).
+    'make $KMAKEFLAGS x86_64_defconfig',
+    '''for kv in $KCONFIG_FRAGMENT; do
+    sym=${kv%%=*}
+    val=${kv#*=}
+    case "$val" in
+        y) scripts/config --file .config --enable "$sym" ;;
+        m) scripts/config --file .config --module "$sym" ;;
+        n) scripts/config --file .config --disable "$sym" ;;
+        *) scripts/config --file .config --set-val "$sym" "$val" ;;
+    esac
+done
+scripts/config --file .config --disable LOCALVERSION_AUTO --set-str LOCALVERSION "$KERNEL_LOCALVERSION"''',
+    'make $KMAKEFLAGS olddefconfig',
+]
+build = [
+    'make $KMAKEFLAGS -j"$JOBS" KCFLAGS="$KCFLAGS" all',
+]
+install = [
+    '''kver=$(make -s $KMAKEFLAGS kernelrelease)
+make $KMAKEFLAGS INSTALL_MOD_PATH="$DESTDIR/usr" INSTALL_MOD_STRIP=1 modules_install
+rm -f "$DESTDIR/usr/lib/modules/$kver/build"
+install -Dm644 "$(make -s $KMAKEFLAGS image_name)" "$DESTDIR/usr/lib/modules/$kver/vmlinuz"
+install -Dm644 System.map "$DESTDIR/usr/lib/modules/$kver/System.map"
+install -Dm644 .config "$DESTDIR/usr/lib/modules/$kver/config"''',
+]
+
+[variants.generic]
+description = "Универсальное базовое ядро для Live-ISO и резервного пункта загрузки Limine"
+profile = "server-v3"
+local_build = false
+localversion = "-ru-linux"
+# Обязательная поддержка загрузки с любых современных накопителей и ФС.
+kconfig = [
+    # Сжатие zstd: bzImage, initramfs, модули (быстрая распаковка при загрузке).
+    "KERNEL_GZIP=n", "KERNEL_ZSTD=y", "RD_ZSTD=y",
+    "MODULE_COMPRESS=y", "MODULE_COMPRESS_ZSTD=y", "MODULE_DECOMPRESS=y",
+    # ФС: корень ext4/btrfs/xfs встроены (загрузка без initramfs), съёмные — модули.
+    "EXT4_FS=y", "BTRFS_FS=y", "XFS_FS=y", "EXFAT_FS=m", "NTFS3_FS=m",
+    # ESP (FAT32) для Limine: vfat + кодовые страницы, иначе ESP не смонтировать.
+    "VFAT_FS=y", "NLS_CODEPAGE_437=y", "NLS_ISO8859_1=y", "NLS_UTF8=y",
+    # USB-накопители (включая UASP) и клавиатуры.
+    "USB_XHCI_HCD=y", "USB_XHCI_PCI=y", "BLK_DEV_SD=y", "USB_STORAGE=m", "USB_UAS=m",
+    "USB_HID=y", "HID_GENERIC=y",
+]
+# Подпакет linux-headers (UAPI) собирается только из базового варианта.
+install = [
+    'make $KMAKEFLAGS INSTALL_HDR_PATH="$DESTDIR/usr" headers_install',
+]
+
+[variants.native]
+description = "Персональное ядро: localmodconfig под железо ПК + -march=native -mtune=native"
+profile = "native"
+# Собирается только локально на ПК пользователя, в серверный репозиторий не попадает.
+local_build = true
+package_suffix = "-native"
+localversion = "-ru-linux-native"
+kconfig = [
+    "KERNEL_GZIP=n", "KERNEL_ZSTD=y", "RD_ZSTD=y",
+    "MODULE_COMPRESS=y", "MODULE_COMPRESS_ZSTD=y", "MODULE_DECOMPRESS=y",
+]
+# Символы, которые localmodconfig не имеет права выкинуть, даже если модуль
+# в момент сборки не загружен: USB-накопители, популярные ФС, ESP, USB-клавиатуры.
+kconfig_keep = [
+    "USB_XHCI_HCD", "USB_XHCI_PCI", "BLK_DEV_SD", "USB_STORAGE", "USB_UAS",
+    "USB_HID", "HID_GENERIC",
+    "EXT4_FS", "BTRFS_FS", "XFS_FS", "EXFAT_FS", "NTFS3_FS",
+    "VFAT_FS", "NLS_CODEPAGE_437", "NLS_ISO8859_1", "NLS_UTF8",
+]
+# Дополнительные шаги после общего configure.
+configure = [
+    # localmodconfig оставляет только модули, загруженные сейчас (lsmod или
+    # снимок $LSMOD, сделанный builder'ом с подключённой установочной флешкой).
+    'yes "" | make $KMAKEFLAGS ${LSMOD:+LSMOD="$LSMOD"} localmodconfig',
+    # Возвращаем обязательные символы модулями; встроенные (=y) не трогаем,
+    # чтобы не понизить корневую ФС до модуля.
+    '''for sym in $KCONFIG_KEEP; do
+    state=$(scripts/config --file .config --state "$sym")
+    [ "$state" = "y" ] || scripts/config --file .config --module "$sym"
+done''',
+    'make $KMAKEFLAGS olddefconfig',
+]
+
+[subpackages.linux-headers]
+description = "UAPI-заголовки ядра Linux (/usr/include/linux, asm, ...) для сборки glibc и системных утилит"
+variant = "generic"
+files = ["usr/include"]

@@ -1,0 +1,51 @@
+# mimalloc — глобальный аллокатор памяти ru-linux.
+# Подключается ко всем процессам через /etc/ld.so.preload из ru-linux/settings
+# (кроме initramfs). Перехват malloc/free/realloc/calloc/posix_memalign/
+# aligned_alloc/malloc_usable_size и operator new/delete обеспечивает MI_OVERRIDE=ON.
+
+[package]
+name = "mimalloc"
+version = "3.7.1"
+release = 1
+description = "Глобальный сверхбыстрый аллокатор памяти для ru-linux (перехват malloc через ld.so.preload)"
+license = "MIT"
+group = "base"
+homepage = "https://github.com/microsoft/mimalloc"
+
+[source]
+# Ветка v3 — рекомендованная апстримом линия (меньше потребление памяти, чем v2).
+url = "https://github.com/microsoft/mimalloc/archive/refs/tags/v3.7.1.tar.gz"
+sha256 = "8bc9f820eaf3dad3509d7930d80c40512bc51e04989641f892ee64c46b7ab0d8"
+
+[dependencies]
+build = ["cmake", "ninja", "clang", "lld"]
+runtime = ["glibc"]
+
+[build]
+system = "cmake"
+profile = "server-v3"
+options = [
+    # Обязательный флаг ru-linux: экспорт стандартных точек входа malloc/free
+    # и т.д. из libmimalloc.so — без него ld.so.preload ничего не перехватит.
+    "-DMI_OVERRIDE=ON",
+    # Нужна только разделяемая библиотека /usr/lib/libmimalloc.so.
+    "-DMI_BUILD_SHARED=ON",
+    "-DMI_BUILD_STATIC=OFF",
+    "-DMI_BUILD_OBJECT=OFF",
+    "-DMI_BUILD_TESTS=OFF",
+    # Заголовки и CMake-конфиг в /usr/include и /usr/lib/cmake/mimalloc
+    # вместо версионированных каталогов mimalloc-3.7.
+    "-DMI_INSTALL_TOPLEVEL=ON",
+    # MI_OPT_ARCH=ON на x86_64 добавил бы "-march=haswell -mavx2" ПОСЛЕ флагов
+    # профиля и перебил бы -mtune=generic. ISA уже задана профилем (-march=x86-64-v3).
+    "-DMI_OPT_ARCH=OFF",
+    # SIMD-путь сканирования битмапов арены (src/arena/bitmap-chunk.c) включается
+    # условием MI_OPT_SIMD && __AVX2__; __AVX2__ определяет -march=x86-64-v3, а
+    # MI_OPT_SIMD передаём напрямую, т.к. CMake-опция MI_OPT_SIMD требует MI_OPT_ARCH.
+    "-DMI_EXTRA_CPPDEFS=MI_OPT_SIMD=1",
+    # Без защитных механизмов secure-режима (guard pages, кодирование free-list):
+    # по данным апстрима они стоят ~10% производительности.
+    "-DMI_SECURE=OFF",
+    # Не включать отладочные проверки даже при CMAKE_BUILD_TYPE=None.
+    "-DMI_DEBUG=OFF",
+]

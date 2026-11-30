@@ -1,0 +1,39 @@
+# apk-tools — пакетный менеджер ru-linux (формат .apk v3). Используется и
+# ru-linux/builder при сборке образа, и на ПК пользователя.
+
+[package]
+name = "apk-tools"
+version = "3.0.8_git20261026"
+release = 1
+description = "Пакетный менеджер apk v3 (форк ru-linux/apk-tools)"
+license = "GPL-2.0-only"
+group = "base"
+homepage = "https://github.com/ru-linux/apk-tools"
+
+[source]
+git = "https://github.com/ru-linux/apk-tools"
+branch = "master"
+commit = "84f46aecf4100b943c55eeab327da9ba28aff1d1"
+
+[dependencies]
+build = ["meson", "ninja", "pkgconf", "clang", "lld", "linux-headers", "openssl", "zlib", "zstd"]
+runtime = ["glibc", "openssl", "zlib", "zstd"]
+
+[build]
+system = "meson"
+profile = "server-v3"
+options = [
+    # Подписи и хеши пакетов — OpenSSL libcrypto.
+    "-Dcrypto_backend=openssl",
+    # Встроенный libfetch вместо внешнего wget — без лишнего процесса на загрузку.
+    "-Durl_backend=libfetch",
+    # zstd — основное сжатие пакетов и индексов ru-linux.
+    "-Dzstd=enabled",
+    # Без Lua/Python-биндингов и встроенной справки (требует Lua на этапе сборки).
+    "-Dlua=disabled",
+    "-Dpython=disabled",
+    "-Dhelp=disabled",
+    # Без man-страниц (scdoc) и без тестов (cmocka) в пакетной сборке.
+    "-Ddocs=disabled",
+    "-Dtests=disabled",
+]

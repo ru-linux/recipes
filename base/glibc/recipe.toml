@@ -1,0 +1,85 @@
+# glibc — базовая библиотека языка C ru-linux.
+# Выбрана вместо musl ради бинарной совместимости с проприетарным и игровым
+# ПО (Steam, Proton, драйверы NVIDIA собираются под glibc) и за счёт
+# IFUNC-реализаций mem*/str* под AVX2/EVEX, которые выбираются при старте.
+
+[package]
+name = "glibc"
+version = "2.44"
+release = 1
+description = "GNU C Library: libc, динамический загрузчик ld-linux-x86-64.so.2, libm, libmvec"
+license = "LGPL-2.1-or-later AND GPL-2.0-or-later"
+group = "base"
+homepage = "https://www.gnu.org/software/libc/"
+
+[source]
+url = "https://ftp.gnu.org/gnu/glibc/glibc-2.44.tar.xz"
+mirrors = [
+    "https://ftpmirror.gnu.org/glibc/glibc-2.44.tar.xz",
+    "https://mirrors.kernel.org/gnu/glibc/glibc-2.44.tar.xz",
+]
+sha256 = "37f600f2bef3c5e8300147059568b2a2e40a7ad6ccc65ce942556d49429cc667"
+
+[dependencies]
+# gawk/bison/python — обязательные инструменты сборки glibc (только build-time,
+# в целевую систему не попадают). linux-headers — UAPI ядра для --with-headers.
+build = ["gcc", "binutils", "make", "gawk", "bison", "python", "linux-headers"]
+runtime = []
+
+[build]
+system = "autotools"
+profile = "server-v3"
+# Апстрим glibc официально поддерживает сборку только GCC + GNU ld.
+toolchain = "gnu"
+# glibc требует отдельный каталог сборки (in-tree configure запрещён).
+out_of_tree = true
+# lto       — glibc не поддерживает сборку с LTO.
+# hardening — glibc сам управляет -fstack-protector/_FORTIFY_SOURCE через
+#             --enable-stack-protector и --enable-fortify-source (см. options);
+#             -D_FORTIFY_SOURCE в CPPFLAGS ломает сборку самой libc.
+flags_disable = ["lto", "hardening"]
+prepare = [
+    # Раскладка merged /usr: ld-linux-x86-64.so.2 и libc.so.6 в /usr/lib
+    # (путь PT_INTERP /lib64/ld-linux-x86-64.so.2 обеспечивается симлинком
+    # /lib64 -> usr/lib в базовой ФС), утилиты из sbin — в /usr/bin.
+    '''mkdir -p "$BUILDDIR"
+printf '%s\n' 'slibdir=/usr/lib' 'rtlddir=/usr/lib' 'sbindir=/usr/bin' 'rootsbindir=/usr/bin' > "$BUILDDIR/configparms"''',
+]
+options = [
+    "--with-headers=/usr/include",
+    # Минимальная версия ядра 6.1 (первое LTS ветки 6.x): все __ASSUME_*
+    # (statx, execveat, renameat2, mlock2 ...) становятся константами, ветки
+    # совместимости с ENOSYS-фолбэками для древних ядер вырезаются при компиляции.
+    "--enable-kernel=6.1",
+    # IFUNC-диспетчеризация оставлена: поверх базового x86-64-v3 (с ним glibc
+    # исключает варианты ниже ISA-уровня сборки) выбирает EVEX/AVX-512 версии
+    # mem*/str* на CPU, где они есть.
+    "--enable-multi-arch",
+    "--enable-bind-now",
+    "--enable-stack-protector=strong",
+    "--enable-fortify-source=3",
+    # Без gprof-вариантов библиотек (libc_p.a) — легаси-профилирование.
+    "--disable-profile",
+    # nscd — устаревший кэширующий демон NSS; не собираем и не обращаемся к нему.
+    "--disable-build-nscd",
+    "--disable-nscd",
+    # Новые предупреждения свежих компиляторов не должны валить сборку.
+    "--disable-werror",
+]
+install = [
+    # install_root — штатная переменная glibc для установки в промежуточный корень.
+    # libc.info собирается, только если на хосте найден makeinfo (texinfo не
+    # объявлен в build-зависимостях); удаление делает пакет детерминированным
+    # и без документации (AI/03 §4 п.1).
+    '''make -C "$BUILDDIR" install_root="$DESTDIR" install
+rm -rf "$DESTDIR/usr/share/info"''',
+]
+
+# Переопределение группы optimize для glibc: -O2 вместо -O3. Горячие функции
+# libc (memcpy/strlen/...) написаны на ассемблере и выбираются через IFUNC,
+# поэтому -O3 не даёт выигрыша, а тестовый набор апстрима гоняется на -O2.
+# -fno-plt/-fno-semantic-interposition не нужны: glibc сама связывает
+# внутренние вызовы через скрытые алиасы.
+[build.flags.optimize]
+cflags = ["-O2", "-pipe"]
+ldflags = ["-Wl,-O2", "-Wl,--hash-style=gnu"]

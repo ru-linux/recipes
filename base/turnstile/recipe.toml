@@ -1,0 +1,42 @@
+# turnstile — менеджер пользовательских сессий ru-linux (замена systemd-logind
+# в части трекинга сессий): создаёт XDG_RUNTIME_DIR и запускает пользовательский
+# экземпляр dinit, необходимый для Wayland-композитора и PipeWire.
+
+[package]
+name = "turnstile"
+version = "0.1.11_git20251215"
+release = 1
+description = "Трекер пользовательских сессий и менеджер пользовательских служб dinit (форк ru-linux/turnstile)"
+license = "BSD-2-Clause"
+group = "base"
+homepage = "https://github.com/ru-linux/turnstile"
+
+[source]
+git = "https://github.com/ru-linux/turnstile"
+branch = "master"
+commit = "e3413dad386bf72048646f9f9ffd3a8d60e10eb0"
+
+[dependencies]
+build = ["meson", "ninja", "pkgconf", "clang", "lld", "linux-pam"]
+# libgcc (libgcc_s.so.1): turnstiled.cc использует C++-исключения (cpp_eh по
+# умолчанию), раскрутка стека libstdc++ идёт через libgcc_s — как у dinit.
+runtime = ["glibc", "libstdc++", "libgcc", "linux-pam", "dinit-chimera"]
+
+[build]
+system = "meson"
+profile = "server-v3"
+options = [
+    # Единственный бэкенд — dinit; runit-бэкенд не собирается.
+    "-Ddinit=enabled",
+    "-Drunit=disabled",
+    "-Ddefault_backend=dinit",
+    # В ru-linux нет elogind/systemd-logind, поэтому XDG_RUNTIME_DIR
+    # (/run/user/$UID) создаёт и удаляет сам turnstile.
+    "-Dmanage_rundir=true",
+    # PAM-конфиги вендора в /usr/lib/pam.d, /etc/pam.d остаётся администратору.
+    "-Dpamdir=/usr/lib/pam.d",
+    # Библиотека libturnstile пока не нужна ни одному компоненту.
+    "-Dlibrary=disabled",
+    # Без генерации man-страниц через scdoc (правило репозитория: без тяжёлой документации).
+    "-Dman=false",
+]
